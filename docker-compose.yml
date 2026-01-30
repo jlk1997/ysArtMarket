@@ -1,0 +1,167 @@
+services:
+  # MySQL数据库（已注释，使用本地MySQL）
+  # mysql:
+  #   image: mysql:5.7
+  #   container_name: mall-mysql
+  #   command: mysqld --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+  #   restart: always
+  #   environment:
+  #     MYSQL_ROOT_PASSWORD: root
+  #     TZ: Asia/Shanghai
+  #   ports:
+  #     - "3306:3306"
+  #   volumes:
+  #     - mysql_data:/var/lib/mysql
+  #     - ./mall/document/sql:/docker-entrypoint-initdb.d
+  #   networks:
+  #     - mall-network
+  #   healthcheck:
+  #     test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+  # Redis缓存（已注释，使用本地Redis）
+  # redis:
+  #   image: redis:7
+  #   container_name: mall-redis
+  #   command: redis-server --appendonly yes
+  #   restart: always
+  #   ports:
+  #     - "6379:6379"
+  #   volumes:
+  #     - redis_data:/data
+  #   networks:
+  #     - mall-network
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+  # MongoDB数据库（用于mall-portal）
+  mongo:
+    image: mongo:5.0
+    container_name: mall-mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - mall-network
+    environment:
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # RabbitMQ消息队列
+  rabbitmq:
+    image: rabbitmq:3.10.5-management
+    container_name: mall-rabbitmq
+    restart: always
+    ports:
+      - "5673:5672"      # AMQP端口（改为5673避免与本地RabbitMQ冲突）
+      - "15672:15672"    # 管理界面端口
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - mall-network
+    environment:
+      RABBITMQ_DEFAULT_USER: mall
+      RABBITMQ_DEFAULT_PASS: mall
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Elasticsearch搜索引擎（自动安装 IK 分词器插件）
+  elasticsearch:
+    build:
+      context: ./elasticsearch
+      dockerfile: Dockerfile
+    container_name: mall-elasticsearch
+    restart: always
+    environment:
+      - "cluster.name=elasticsearch"
+      - "discovery.type=single-node"
+      - "ES_JAVA_OPTS=-Xms512m -Xmx1024m"
+      - "xpack.security.enabled=false"
+      - TZ=Asia/Shanghai
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+      - elasticsearch_plugins:/usr/share/elasticsearch/plugins
+    networks:
+      - mall-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Kibana（Elasticsearch可视化工具，可选）
+  kibana:
+    image: docker.elastic.co/kibana/kibana:7.17.3
+    container_name: mall-kibana
+    restart: always
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      - "ELASTICSEARCH_HOSTS=http://elasticsearch:9200"
+      - TZ=Asia/Shanghai
+    ports:
+      - "5601:5601"
+    networks:
+      - mall-network
+
+  # MinIO对象存储（可选，用于文件上传）
+  minio:
+    image: minio/minio:latest
+    container_name: mall-minio
+    restart: always
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # API端口
+      - "9001:9001"   # 控制台端口
+    volumes:
+      - minio_data:/data
+    networks:
+      - mall-network
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+volumes:
+  # mysql_data:
+  #   driver: local
+  # redis_data:
+  #   driver: local
+  mongo_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
+  elasticsearch_plugins:
+    driver: local
+  minio_data:
+    driver: local
+
+networks:
+  mall-network:
+    driver: bridge
